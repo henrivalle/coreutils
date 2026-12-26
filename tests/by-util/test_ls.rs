@@ -9030,3 +9030,30 @@ fn test_ls_output_format_text(#[case] args: &[&str], #[case] plain: &str) {
     let expected = scene.ucmd().arg(plain).succeeds().stdout_move_str();
     scene.ucmd().args(args).succeeds().stdout_only(expected);
 }
+
+#[uutests::wasi_ignore(NonUtf8ArgsUnsupported)]
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[rstest::rstest]
+// An invalid byte takes one column in UTF-8 and none in the C locale.
+#[case::down_c("C", &["-C", "-w12"], b"a\xffb", b"a\xffb  dd\ncc  ee\n")]
+#[case::down_utf8("C.UTF-8", &["-C", "-w12"], b"a\xffb", b"a\xffb  dd\ncc   ee\n")]
+#[case::across_c("C", &["-x", "-w12"], b"a\xffb", b"a\xffb  cc  dd\nee\n")]
+#[case::truncated_char("C.UTF-8", &["-C", "-w12"], b"a\xe2\x82b", b"a\xe2\x82b  dd\ncc    ee\n")]
+fn test_ls_grid_non_utf8_name(
+    #[case] locale: &str,
+    #[case] args: &[&str],
+    #[case] name: &[u8],
+    #[case] expected: &[u8],
+) {
+    let (at, mut ucmd) = at_and_ucmd!();
+    at.touch(OsStr::from_bytes(name));
+    for other in ["cc", "dd", "ee"] {
+        at.touch(other);
+    }
+
+    ucmd.env("LC_ALL", locale)
+        .args(&["-N", "-T0"])
+        .args(args)
+        .succeeds()
+        .stdout_is_bytes(expected);
+}

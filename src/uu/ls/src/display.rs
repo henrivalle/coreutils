@@ -48,7 +48,7 @@ use uucore::{
     format::human::human_readable,
     fs::display_permissions,
     fsext::metadata_get_time,
-    i18n::decimal::locale_grouping_separator,
+    i18n::{UEncoding, decimal::locale_grouping_separator, get_ctype_encoding},
     line_ending::LineEnding,
     os_str_as_bytes_lossy, os_string_from_vec,
     quoting_style::{QuotingStyle, locale_aware_escape_dir_name, locale_aware_escape_name},
@@ -522,32 +522,39 @@ fn display_grid(
             writeln!(out)?;
         }
     } else {
-        let names: Vec<String> = {
+        // The Grid crate only supports &str, so it lays out a stand-in for each
+        // name which isn't valid UTF-8, and the name's bytes are put back
+        // afterwards.
+        let mut cells = Vec::new();
+        let mut raw_names = Vec::new();
+        for din in names {
+            // In case some names are quoted, GNU adds a space before each
+            // entry that does not start with a quote to make it prettier
+            // on multiline.
+            //
+            // Example:
+            // ```
+            // $ ls
+            // 'a\nb'   bar
+            //  foo     baz
+            // ^       ^
+            // These spaces is added
+            // ```
             let mut buf = Vec::new();
-            names
-                .map(|din| {
-                    // In case some names are quoted, GNU adds a space before each
-                    // entry that does not start with a quote to make it prettier
-                    // on multiline.
-                    //
-                    // Example:
-                    // ```
-                    // $ ls
-                    // 'a\nb'   bar
-                    //  foo     baz
-                    // ^       ^
-                    // These spaces is added
-                    // ```
-                    // FIXME: the Grid crate only supports &str, so can't display raw bytes
-                    buf.clear();
-                    if quoted && !din.starts_with_quote {
-                        buf.push(b' ');
-                    }
-                    buf.extend(din.displayed.as_encoded_bytes());
-                    String::from_utf8_lossy(&buf).into_owned()
-                })
-                .collect()
-        };
+            if quoted && !din.starts_with_quote {
+                buf.push(b' ');
+            }
+            buf.extend_from_slice(&os_str_as_bytes_lossy(&din.displayed));
+            match String::from_utf8(buf) {
+                Ok(cell) => cells.push(cell),
+                Err(e) => {
+                    let bytes = e.into_bytes();
+                    raw_names.resize(cells.len(), None);
+                    cells.push(grid_stand_in(&bytes));
+                    raw_names.push(Some(bytes));
+                }
+            }
+        }
 
         // Since tab_size=0 means no \t, use Spaces separator for optimization.
         let filling = match tab_size {
@@ -558,17 +565,71 @@ fn display_grid(
             },
         };
 
-        let grid = Grid::new(
-            names,
-            GridOptions {
-                filling,
-                direction,
-                width: width as usize,
-            },
-        );
-        write!(out, "{grid}")?;
+        let options = GridOptions {
+            filling,
+            direction,
+            width: width as usize,
+        };
+        if raw_names.is_empty() {
+            write!(out, "{}", Grid::new(cells, options))?;
+        } else {
+            let grid = Grid::new(cells.clone(), options);
+            write_grid_with_raw_names(out, &grid, direction, &cells, &raw_names)?;
+        }
     }
     Ok(())
+}
+
+/// Returns a string as wide as `name`, which isn't valid UTF-8. An invalid byte
+/// takes one column, except in the C locale where it takes none.
+fn grid_stand_in(name: &[u8]) -> String {
+    let invalid = match get_ctype_encoding() {
+        UEncoding::Utf8 => '\u{fffd}',
+        UEncoding::Ascii => '\u{200b}', // zero width space
+    };
+    let mut stand_in = String::with_capacity(name.len());
+    for chunk in name.utf8_chunks() {
+        stand_in.push_str(chunk.valid());
+        stand_in.extend(chunk.invalid().iter().map(|_| invalid));
+    }
+    stand_in
+}
+
+/// Writes `grid`, built from `cells`, with each cell which has an entry in
+/// `raw_names` replaced by those bytes.
+fn write_grid_with_raw_names(
+    out: &mut impl Write,
+    grid: &Grid<String>,
+    direction: Direction,
+    cells: &[String],
+    raw_names: &[Option<Vec<u8>>],
+) -> std::io::Result<()> {
+    let text = grid.to_string();
+    let mut rest = text.as_str();
+    let rows = grid.row_count();
+    let columns = grid.column_widths().len();
+
+    // Cells are searched for in the order in which the grid prints them.
+    for row in 0..rows {
+        for column in 0..columns {
+            let index = match direction {
+                Direction::LeftToRight => row * columns + column,
+                Direction::TopToBottom => row + rows * column,
+            };
+            let Some(cell) = cells.get(index) else {
+                break;
+            };
+            if let Some((padding, after)) = rest.split_once(cell.as_str()) {
+                out.write_all(padding.as_bytes())?;
+                match raw_names.get(index) {
+                    Some(Some(name)) => out.write_all(name)?,
+                    _ => out.write_all(cell.as_bytes())?,
+                }
+                rest = after;
+            }
+        }
+    }
+    out.write_all(rest.as_bytes())
 }
 
 fn display_additional_leading_info(
