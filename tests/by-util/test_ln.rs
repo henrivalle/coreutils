@@ -1785,3 +1785,22 @@ fn test_backup_dangling_symlink_source_physical_vs_logical() {
     assert_eq!(at.resolve_link("report"), "no_such_target");
     assert_eq!(at.read("report~"), "current\n");
 }
+
+#[cfg(unix)]
+#[rstest::rstest]
+#[case::force(&["-srf"])]
+#[case::backup(&["-sr", "--backup"])]
+fn test_relative_symlink_loop_keeps_destination(#[case] args: &[&str]) {
+    let (at, mut ucmd) = at_and_ucmd!();
+    at.relative_symlink_file("cycle/x", "cycle");
+    at.write("f", "data");
+
+    ucmd.args(args)
+        .args(&["cycle", "f"])
+        .fails_with_code(1)
+        .stderr_only("ln: failed to create symbolic link 'f': Too many levels of symbolic links\n");
+
+    assert!(!at.is_symlink("f"));
+    assert_eq!(at.read("f"), "data");
+    assert!(!at.file_exists("f~"));
+}

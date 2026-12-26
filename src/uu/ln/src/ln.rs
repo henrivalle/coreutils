@@ -480,6 +480,18 @@ pub fn link(src: &Path, dst: &Path, settings: &Settings) -> LnResult<()> {
         {
             return Err(LnError::CannotOverwriteDirectory(dst.to_owned()));
         }
+        // `--relative` can't resolve a symlink loop, so don't replace the
+        // destination with a link to it.
+        if settings.relative
+            && (settings.backup != BackupMode::None
+                || settings.overwrite != OverwriteMode::NoClobber)
+            && let Err(e) = canonicalize(src, MissingHandling::Missing, ResolveMode::Physical)
+        {
+            return Err(LnError::IoContext(
+                UIoError::from(e),
+                translate!("ln-failed-to-create-symbolic-link", "dest" => dst.quote()),
+            ));
+        }
         backup_path = backup_control::get_backup_path(settings.backup, dst, &settings.suffix);
         let is_same_file = || match &hard_link_src {
             Some(hard_link_src) => is_same_hard_link_entry(hard_link_src, dst),
