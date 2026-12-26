@@ -2711,3 +2711,27 @@ fn test_env_json_after_assignment() {
     lines.sort_unstable();
     assert_eq!(lines, ["--output-format=json", "LONE=1"]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_env0_from_file_is_opened_with_noctty() {
+    let ts = TestScenario::new(util_name!());
+    ts.fixtures.write("vars", "A=1\0");
+
+    let Ok(output) = Command::new("strace")
+        .current_dir(ts.fixtures.as_string())
+        .args(["-f", "-e", "trace=open,openat", "--"])
+        .arg(&ts.bin_path)
+        .args([util_name!(), "--env0-from=vars", "true"])
+        .output()
+    else {
+        eprintln!("TEST SKIPPED: strace is unavailable");
+        return;
+    };
+    let trace = String::from_utf8_lossy(&output.stderr);
+    // No traced open at all means strace could not do its job here.
+    let Some(open) = trace.lines().find(|line| line.contains("\"vars\"")) else {
+        return;
+    };
+    assert!(open.contains("O_NOCTTY"), "{open}");
+}

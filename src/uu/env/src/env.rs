@@ -40,6 +40,8 @@ use std::io::stderr;
 use std::mem::zeroed;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(all(unix, not(target_os = "fuchsia")))]
+use std::os::unix::fs::OpenOptionsExt;
 
 #[cfg(not(unix))]
 use uucore::display::print_all_env_vars;
@@ -329,7 +331,15 @@ fn read_env0_file(file: &OsStr) -> UResult<Vec<u8>> {
         let mut buf = Vec::new();
         io::stdin().read_to_end(&mut buf).map(|_| buf)
     } else {
-        std::fs::read(file)
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        // Opening a terminal must not make it our controlling terminal.
+        #[cfg(all(unix, not(target_os = "fuchsia")))]
+        options.custom_flags(libc::O_NOCTTY);
+        options.open(file).and_then(|mut f| {
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).map(|_| buf)
+        })
     };
     let bytes = res.map_err(|e| {
         USimpleError::new(
