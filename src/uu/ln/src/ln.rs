@@ -480,7 +480,13 @@ pub fn link(src: &Path, dst: &Path, settings: &Settings) -> LnResult<()> {
         {
             return Err(LnError::CannotOverwriteDirectory(dst.to_owned()));
         }
-        backup_path = backup_control::get_backup_path(settings.backup, dst, &settings.suffix);
+        backup_path = backup_control::get_backup_path(settings.backup, dst, &settings.suffix)
+            .map_err(|e| {
+                LnError::IoContext(
+                    UIoError::from(e),
+                    translate!("ln-cannot-backup", "file" => dst.quote()),
+                )
+            })?;
         let is_same_file = || match &hard_link_src {
             Some(hard_link_src) => is_same_hard_link_entry(hard_link_src, dst),
             None => {

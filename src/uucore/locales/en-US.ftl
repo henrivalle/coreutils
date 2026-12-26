@@ -110,6 +110,7 @@ encoding-error-invalid-input-z85-length = invalid input (length must be multiple
 # Backup control messages (uucore::backup_control)
 backup-error-invalid-argument = invalid argument { $arg } for '{ $origin }'
 backup-error-ambiguous-argument = ambiguous argument { $arg } for '{ $origin }'
+backup-error-file-exists = File exists
 backup-valid-arguments = Valid arguments are:
 
 # OsStr conversion errors

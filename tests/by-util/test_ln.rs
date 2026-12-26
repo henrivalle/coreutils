@@ -1785,3 +1785,41 @@ fn test_backup_dangling_symlink_source_physical_vs_logical() {
     assert_eq!(at.resolve_link("report"), "no_such_target");
     assert_eq!(at.read("report~"), "current\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn test_ln_backup_numbered_unreadable_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scene = TestScenario::new(util_name!());
+    let at = &scene.fixtures;
+    at.mkdir("d");
+    at.write("d/f", "old");
+    at.write("a", "a");
+    at.write("b", "b");
+    let set_mode = |mode| {
+        std::fs::set_permissions(at.plus("d"), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o333);
+    // A privileged user can list the directory anyway.
+    if std::fs::read_dir(at.plus("d")).is_ok() {
+        set_mode(0o755);
+        return;
+    }
+
+    scene
+        .ucmd()
+        .args(&["--backup=numbered", "-f", "a", "d/f"])
+        .succeeds()
+        .no_output();
+    scene
+        .ucmd()
+        .args(&["--backup=numbered", "-f", "b", "d/f"])
+        .fails_with_code(1)
+        .stderr_only("ln: cannot backup 'd/f': File exists\n");
+
+    set_mode(0o755);
+    assert_eq!(at.read("d/f.~1~"), "old");
+    assert!(!at.file_exists("d/f.~2~"));
+    assert_eq!(at.read("d/f"), "a");
+}

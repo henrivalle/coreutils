@@ -90,7 +90,7 @@ use clap::ArgMatches;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
+use std::{env, fs, io};
 
 pub static BACKUP_CONTROL_VALUES: &[&str] = &[
     "simple", "never", "numbered", "t", "existing", "nil", "none", "off",
@@ -404,13 +404,34 @@ pub fn get_backup_path<S: AsRef<OsStr>>(
     backup_mode: BackupMode,
     backup_path: &Path,
     suffix: S,
-) -> Option<PathBuf> {
-    match backup_mode {
+) -> io::Result<Option<PathBuf>> {
+    Ok(match backup_mode {
         BackupMode::None => None,
         BackupMode::Simple => Some(simple_backup_path(backup_path, suffix.as_ref())),
-        BackupMode::Numbered => Some(numbered_backup_path(backup_path)),
+        BackupMode::Numbered => {
+            // Without the list of existing backups, only the first number can
+            // be used.
+            if !can_list_parent(backup_path)
+                && fs::symlink_metadata(simple_backup_path(backup_path, ".~1~")).is_ok()
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    translate!("backup-error-file-exists"),
+                ));
+            }
+            Some(numbered_backup_path(backup_path))
+        }
         BackupMode::Existing => Some(existing_backup_path(backup_path, suffix.as_ref())),
-    }
+    })
+}
+
+/// Returns `false` if the directory containing `path` may not be read.
+fn can_list_parent(path: &Path) -> bool {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    !fs::read_dir(parent).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
 }
 
 fn simple_backup_path<S: AsRef<OsStr>>(path: &Path, suffix: S) -> PathBuf {

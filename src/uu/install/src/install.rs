@@ -1031,7 +1031,8 @@ fn perform_backup(from: &Path, to: &Path, b: &Behavior) -> UResult<Option<PathBu
                 translate!("install-verbose-removed", "path" => to.quote())
             )?;
         }
-        let backup_path = backup_control::get_backup_path(b.backup_mode, to, &b.suffix);
+        let backup_path = backup_control::get_backup_path(b.backup_mode, to, &b.suffix)
+            .map_err(|err| InstallError::BackupFailed(to.to_path_buf(), err))?;
         if let Some(ref backup_path) = backup_path {
             fs::rename(to, backup_path)
                 .map_err(|err| InstallError::BackupFailed(to.to_path_buf(), err))?;

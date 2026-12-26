@@ -10252,3 +10252,41 @@ fn test_cp_parents_verbose_quotes_directories() {
         result.stdout_contains("'a' -> 'd/a'\n\"a/it's\" -> \"d/a/it's\"\n");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn test_cp_backup_numbered_unreadable_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scene = TestScenario::new(util_name!());
+    let at = &scene.fixtures;
+    at.mkdir("d");
+    at.write("d/f", "old");
+    at.write("a", "a");
+    at.write("b", "b");
+    let set_mode = |mode| {
+        std::fs::set_permissions(at.plus("d"), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o333);
+    // A privileged user can list the directory anyway.
+    if std::fs::read_dir(at.plus("d")).is_ok() {
+        set_mode(0o755);
+        return;
+    }
+
+    scene
+        .ucmd()
+        .args(&["--backup=numbered", "a", "d/f"])
+        .succeeds()
+        .no_output();
+    scene
+        .ucmd()
+        .args(&["--backup=numbered", "b", "d/f"])
+        .fails_with_code(1)
+        .stderr_only("cp: cannot backup 'd/f': File exists\n");
+
+    set_mode(0o755);
+    assert_eq!(at.read("d/f.~1~"), "old");
+    assert!(!at.file_exists("d/f.~2~"));
+    assert_eq!(at.read("d/f"), "a");
+}

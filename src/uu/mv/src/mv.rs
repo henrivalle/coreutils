@@ -949,7 +949,13 @@ fn rename(
             return Ok(());
         }
 
-        backup_path = backup_control::get_backup_path(opts.backup, to, &opts.suffix);
+        backup_path =
+            backup_control::get_backup_path(opts.backup, to, &opts.suffix).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    translate!("mv-error-cannot-backup", "target" => to.quote(), "error" => e),
+                )
+            })?;
         if let Some(ref backup_path) = backup_path {
             // For backup renames, we don't need to track hardlinks as we're just moving the existing file
             rename_with_fallback(
